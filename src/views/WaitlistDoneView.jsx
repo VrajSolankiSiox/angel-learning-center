@@ -4,13 +4,22 @@ import { useEnrollment } from "../context/EnrollmentContext";
 import { useSubmitEnrollmentEmail } from "../hooks/useSubmitEnrollmentEmail";
 import { getNotificationEmail } from "../utils/submitEnrollmentEmail";
 
+function hasWaitlistSubmission(state) {
+  const en = state?.data?.enrollment || {};
+  const hasChild = String(en.childFirst || "").trim() || String(en.childLast || "").trim();
+  return Boolean(state?.completed?.enrollment && hasChild);
+}
+
 export function WaitlistDoneView() {
   const { state, activeLocation, showToast, navigateTo, clearPacket } = useEnrollment();
+  // Decided once per visit. After a successful send the form is cleared but the URL stays on
+  // #waitlist-done, so a reload / back navigation must not auto-email a blank packet.
+  const [hasSubmission] = useState(() => hasWaitlistSubmission(state));
   const { status: emailStatus, error: emailError, sentTo } = useSubmitEnrollmentEmail({
     type: "waitlist",
     state,
     location: activeLocation,
-    autoSend: true,
+    autoSend: hasSubmission,
   });
   const [receiptName, setReceiptName] = useState("");
   const clearedRef = useRef(false);
@@ -28,6 +37,10 @@ export function WaitlistDoneView() {
     setReceiptName(name);
     clearPacket();
   }, [emailStatus, state, activeLocation, clearPacket]);
+
+  useEffect(() => {
+    if (!hasSubmission) navigateTo("home");
+  }, [hasSubmission, navigateTo]);
 
   const en = state.data?.enrollment || {};
   const childName =
@@ -54,6 +67,8 @@ export function WaitlistDoneView() {
       showToast("PDF generation failed — see console");
     }
   };
+
+  if (!hasSubmission) return null;
 
   return (
     <section id="view-waitlist-done" className="view is-active">

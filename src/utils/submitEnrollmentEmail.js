@@ -174,6 +174,10 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
     try {
       const limit = maxEmailBytes();
       let pdfResult = await buildPdfForEmail({ type, state, location, appendUploads: type !== "waitlist" });
+      const sentEnrollment = pdfResult.data?.enrollment || {};
+      if (!String(sentEnrollment.childFirst || "").trim() && !String(sentEnrollment.childLast || "").trim()) {
+        throw new Error("There is no completed form to send. Fill out the form again before submitting.");
+      }
       let documents = type === "waitlist" ? [] : await buildDocumentAttachments(pdfResult.data, 0);
 
       if (type !== "waitlist" && totalAttachmentBytes(pdfResult.blob, documents) > limit) {
