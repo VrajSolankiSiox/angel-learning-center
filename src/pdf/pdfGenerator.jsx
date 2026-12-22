@@ -76,11 +76,20 @@ export function getPacketChildName(state) {
   );
 }
 
+/** Short hash of the answers and chosen files, so an edited packet never counts as already sent. */
+function packetFingerprint(data = {}) {
+  // Skip file contents (megabytes of base64); name, size and upload time identify a file.
+  const text = JSON.stringify(data, (key, value) => (key === "dataUrl" ? undefined : value)) || "";
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+
 export function getSubmissionStorageKey(state, type = "packet") {
   const en = state?.data?.enrollment || {};
   const child = getPacketChildName(state).replace(/\s+/g, "_").toLowerCase();
   const loc = state?.locationId || en.enLocation || "center";
-  return `alc-email-sent-${type}-${loc}-${child}`;
+  return `alc-email-sent-${type}-${loc}-${child}-${packetFingerprint(state?.data)}`;
 }
 
 function readLatestPacketData(state) {

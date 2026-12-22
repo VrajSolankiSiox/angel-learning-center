@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import FormList from "../components/FormList";
+import SendFailedBanner from "../components/SendFailedBanner";
 import EnrollmentSubmissionDisclaimer from "../components/EnrollmentSubmissionDisclaimer";
 import { downloadPdfBundle, getSubmissionStorageKey } from "../pdf/pdfGenerator";
 import { useEnrollment } from "../context/EnrollmentContext";
@@ -83,6 +84,9 @@ export function DoneView() {
       inbox: sentTo || getNotificationEmail(activeLocation),
     });
     setFormCleared(true);
+    // The form is cleared, so a reload cannot resend. Drop the marker so a corrected packet for the
+    // same child is really sent instead of being reported as already submitted.
+    sessionStorage.removeItem(getSubmissionStorageKey(state, "packet"));
     clearPacket();
   }, [emailStatus, alreadySent, state, activeLocation, sentTo, clearPacket]);
 
@@ -152,7 +156,8 @@ export function DoneView() {
   const subject = receipt?.subject || `Enrollment Packet for ${childName}`;
   const isSubmitting =
     emailStatus === "sending" || (userConfirmed && !emailDelivered && emailStatus !== "error");
-  const submitted = emailDelivered;
+  const submitted = emailDelivered || formCleared;
+  const sendFailed = !submitted && emailStatus === "error";
   const submittedHeadline = `Your enrollment form has been submitted for ${childName}.`;
   const submittedNote =
     t("formSubmittedNote") ||
@@ -164,7 +169,13 @@ export function DoneView() {
   return (
     <section id="view-done" className="view is-active">
       <div className="done-panel">
-        {showCompleteUi ? (
+        {sendFailed ? (
+          <SendFailedBanner error={emailError} onRetry={handleSendAgain}>
+            <button type="button" className="btn btn-secondary" onClick={() => navigateTo("uploads")}>
+              Review documents
+            </button>
+          </SendFailedBanner>
+        ) : showCompleteUi ? (
           <div
             className={`success-banner${submitted ? " success-banner--celebrate" : ""}`}
             role="status"
@@ -183,17 +194,10 @@ export function DoneView() {
                     {submittedNote}
                   </span>
                 </>
-              ) : isSubmitting ? (
+              ) : (
                 <>
                   <strong className="done-submitted-headline">{submittingHeadline}</strong>
                   <span className="done-submitted-note">{submittingNote}</span>
-                </>
-              ) : (
-                <>
-                  <strong data-i18n="doneStrong">{t("doneStrong") || "Enrollment packet complete"}</strong>
-                  <span data-i18n="doneText">
-                    {t("doneText") || "Download your completed forms below and bring them to your center."}
-                  </span>
                 </>
               )}
             </div>
@@ -202,14 +206,16 @@ export function DoneView() {
 
         {!showCompleteUi ? (
           <section className="done-ready-card" aria-labelledby="doneReadyTitle">
-            <p className="eyebrow" data-i18n="doneEyebrow">
-              {t("doneEyebrow") || "What happens next"}
-            </p>
+            <div className="send-status-banner send-status-banner--pending" role="status">
+              <strong>{t("notSubmittedTitle")}</strong>
+              <p>{t("notSubmittedText")}</p>
+            </div>
             <h2 id="doneReadyTitle" data-i18n="doneTitle">
-              {t("doneTitle") || "You're all set"}
+              {t("doneTitle")}
             </h2>
             <p className="section-lead done-confirm-intro">
-              When you&apos;re ready, send your completed packet to your Angel Learning Center location.
+              Your forms are complete but still only on this device. Send them to {activeLocation?.name || "your center"} to
+              finish.
             </p>
             <div className="done-send-cta">
               <button
@@ -222,7 +228,7 @@ export function DoneView() {
               </button>
             </div>
           </section>
-        ) : (
+        ) : sendFailed ? null : (
           <>
             <p className="eyebrow" data-i18n="doneEyebrow">
               {t("doneEyebrow") || "What happens next"}
@@ -230,38 +236,19 @@ export function DoneView() {
             <h2 data-i18n="doneTitle">
               {submitted
                 ? t("formSubmittedTitle") || "Submission complete"
-                : isSubmitting
-                  ? t("formSubmittingTitle") || "Sending to your center…"
-                  : t("doneTitle") || "You're all set"}
+                : t("formSubmittingTitle") || "Sending to your center…"}
             </h2>
             <p className="section-lead" data-i18n="doneLead">
-              {emailStatus === "sending" || isSubmitting
-                ? t("formSubmittingLead") ||
-                  "We're packaging your answers and documents. This usually takes a few seconds."
-                : emailStatus === "error"
-                  ? "Your forms are ready. Download the PDF below. We could not email the center automatically — see the message below."
-                  : emailDelivered
-                    ? t("formSubmittedLead") ||
-                      `Your enrollment packet for ${childName} was emailed to the center. You can download a copy below for your records.`
-                    : "Confirming your packet…"}
+              {submitted
+                ? t("formSubmittedLead") ||
+                  `Your enrollment packet for ${childName} was emailed to the center. You can download a copy below for your records.`
+                : t("formSubmittingLead") ||
+                  "We're packaging your answers and documents. This usually takes a few seconds."}
             </p>
-
-            {emailStatus === "error" && emailError ? (
-              <p className="hint" role="alert">
-                {emailError}
-                {import.meta.env.DEV ? (
-                  <>
-                    {" "}
-                    Local dev: add <code>RESEND_API_KEY</code> to a <code>.env</code> file in the project root,
-                    restart <code>npm run dev</code>, then confirm again. Mail should go to {inbox}.
-                  </>
-                ) : null}
-              </p>
-            ) : null}
 
             <div className="mail-summary" id="mailSummary">
               <div className="mail-row">
-                <small data-i18n="emailToCenter">{t("emailToCenter") || "SENT TO CENTER"}</small>
+                <small>{submitted ? "SENT TO CENTER" : "SENDING TO CENTER"}</small>
                 <strong id="doneInbox">{inbox}</strong>
               </div>
               <div className="mail-row">
@@ -269,15 +256,13 @@ export function DoneView() {
                 <strong id="doneSubject">{subject}</strong>
               </div>
               <div className="mail-row">
-                <small data-i18n="emailAttachments">{t("emailAttachments") || "ATTACHMENTS"}</small>
+                <small>ATTACHMENTS</small>
                 <strong id="doneAttachNote">
-                  {emailDelivered
+                  {submitted
                     ? documentCount
                       ? `Enrollment packet PDF and ${documentCount} uploaded document${documentCount === 1 ? "" : "s"} emailed`
                       : "Enrollment packet PDF emailed"
-                    : emailStatus === "sending"
-                      ? "Preparing enrollment packet PDF and uploaded documents…"
-                      : t("emailAttachmentList") || "Enrollment packet PDF and uploaded documents"}
+                    : "Preparing enrollment packet PDF and uploaded documents…"}
                 </strong>
               </div>
             </div>
@@ -323,14 +308,6 @@ export function DoneView() {
             ? "The form has been reset and is ready for the next enrollment. Downloads below are the packet that was just sent."
             : "PDFs are generated in your browser from the filled answers. The email includes the packet PDF and each file from Documents as its own attachment. The full packet download also appends those files after the forms."}
         </p>
-
-        {showCompleteUi && !formCleared ? (
-          <div className="hero-cta" style={{ marginBottom: "1.25rem" }}>
-            <button type="button" className="btn btn-secondary" onClick={handleSendAgain} disabled={emailStatus === "sending"}>
-              {emailStatus === "sending" ? "Sending…" : "Send packet again"}
-            </button>
-          </div>
-        ) : null}
 
         {formCleared ? null : <FormList asLink={false} compact={true} id="doneList" />}
 

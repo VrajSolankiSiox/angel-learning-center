@@ -12,6 +12,7 @@ import {
 } from "./enrollmentEmailSummary";
 
 const API_PATH = "/api/submit-enrollment";
+const ALERT_TIMEOUT_MS = 15000;
 const CC_EMAIL = "info@angellearningcenter.com";
 const CC_EMAILS = ["info@angellearningcenter.com", "ssurati@angellearningcenter.com"];
 export const LOCAL_DEV_NOTIFICATION_EMAIL = "dev4@sioxglobal.com";
@@ -151,6 +152,43 @@ async function buildPdfForEmail({ type, state, location, appendUploads = true })
   });
 }
 
+/**
+ * Tell the center a parent tried to submit and could not. Failures happen in the parent's browser,
+ * so without this nothing shows up in Resend. Best effort: never blocks or replaces the real error.
+ */
+async function reportFailedSubmission({ type, state, location, reason }) {
+  try {
+    const en = state?.data?.enrollment || {};
+    const fin = state?.data?.financial || {};
+    const join = (...parts) => parts.map((p) => String(p || "").trim()).filter(Boolean).join(" ");
+    const childName = join(en.childFirst, en.childLast);
+    if (!childName) return;
+
+    const alertKey = `alc-failure-alert-${getSubmissionStorageKey(state, type)}-${reason}`;
+    if (sessionStorage.getItem(alertKey)) return;
+
+    const response = await fetch(API_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(ALERT_TIMEOUT_MS),
+      body: JSON.stringify({
+        type: "failure-alert",
+        packetType: type,
+        locationId: location?.id || "",
+        childName,
+        parentName: join(en.momFirst, en.momLast) || join(en.dadFirst, en.dadLast) || fin.rpName || "",
+        parentPhone: en.momCell || en.dadCell || fin.rpPhone || "",
+        parentEmail: en.momEmail || en.dadEmail || fin.rpEmail || "",
+        reason,
+        ...(isLocalEnrollmentDev() ? { localDev: true } : {}),
+      }),
+    });
+    if (response.ok) sessionStorage.setItem(alertKey, "1");
+  } catch (err) {
+    console.error("Could not alert the center about the failed submission:", err);
+  }
+}
+
 export async function submitEnrollmentEmail({ type = "packet", state, location }) {
   const storageKey = getSubmissionStorageKey(state, type);
   const localDev = isLocalEnrollmentDev();
@@ -182,15 +220,17 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
 
       if (type !== "waitlist" && totalAttachmentBytes(pdfResult.blob, documents) > limit) {
         pdfResult = await buildPdfForEmail({ type, state, location, appendUploads: false });
-        const room = Math.max(limit - pdfResult.blob.size, 0);
-        const perFile = documents.length ? Math.floor(room / documents.length) : room;
+        // Only images can be shrunk, so give them whatever PDFs and other files leave over.
+        const images = documents.filter((doc) => String(doc.blob.type || "").startsWith("image/"));
+        const fixedBytes = totalAttachmentBytes(pdfResult.blob, documents) - images.reduce((sum, doc) => sum + doc.blob.size, 0);
+        const perFile = Math.max(1, Math.floor((limit - fixedBytes) / Math.max(images.length, 1)));
         documents = await buildDocumentAttachments(pdfResult.data, perFile);
       }
 
       if (totalAttachmentBytes(pdfResult.blob, documents) > limit) {
         const mb = (totalAttachmentBytes(pdfResult.blob, documents) / (1024 * 1024)).toFixed(1);
         throw new Error(
-          `The packet and uploaded documents are too large to email (${mb} MB). Download the full packet PDF and send it to the center.`
+          `Your documents are too large to send (${mb} MB, the limit is ${(limit / (1024 * 1024)).toFixed(1)} MB). Replace large PDF scans with photos or smaller scans, then send again.`
         );
       }
 
@@ -245,6 +285,7 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
       };
     } catch (err) {
       sessionStorage.removeItem(storageKey);
+      reportFailedSubmission({ type, state, location, reason: err?.message || "Unknown error" });
       throw err;
     } finally {
       inFlightByStorageKey.delete(storageKey);

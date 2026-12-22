@@ -1,5 +1,19 @@
 const IES_UPLOAD_ID = "completed_ies";
 
+/**
+ * Room for files that cannot be shrunk (PDF scans). The email limit is 3.8 MB and the forms use
+ * about 1.2 MB; the remainder leaves some space for photos, which are compressed on send.
+ */
+export const MAX_PDF_UPLOAD_BYTES = 2.3 * 1024 * 1024;
+
+/** Total size of uploads that cannot be compressed before emailing. */
+export function fixedUploadBytes(files = {}) {
+  return Object.values(files)
+    .flat()
+    .filter((file) => file && !String(file.type || "").startsWith("image/"))
+    .reduce((sum, file) => sum + (file.size || 0), 0);
+}
+
 export function shouldRetainUploadData() {
   return true;
 }

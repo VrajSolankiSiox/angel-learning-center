@@ -1,7 +1,13 @@
 import React, { useState } from "react";
 import ALC_CONFIG from "../config";
 import { useEnrollment } from "../context/EnrollmentContext";
-import { filesToUploadMeta, IES_UPLOAD_ID, shouldRetainUploadData } from "../utils/uploadFileData";
+import {
+  filesToUploadMeta,
+  fixedUploadBytes,
+  IES_UPLOAD_ID,
+  MAX_PDF_UPLOAD_BYTES,
+  shouldRetainUploadData,
+} from "../utils/uploadFileData";
 import { useFormDraft } from "../hooks/useFormDraft";
 import { completeFormAndGo } from "../utils/formNext";
 import { missingRequiredUploads } from "../utils/requiredDocuments";
@@ -19,6 +25,8 @@ export function UploadsView() {
   useFormDraft("uploads", { upConfirm, iesNotEligible });
 
   const files = state.data?.uploads?.files || {};
+  const pdfBytes = fixedUploadBytes(files);
+  const toMb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
   const uploadDefs = ALC_CONFIG.uploads || [];
   const requiredList = uploadDefs.filter((u) => u.required);
   const optionalList = uploadDefs.filter((u) => !u.required);
@@ -35,6 +43,9 @@ export function UploadsView() {
       uploadFile(def.id, metaList, "parent");
     } catch (err) {
       console.error("Upload failed:", err);
+      const message = `We could not read the file for "${def.label}". Please choose it again.`;
+      setUploadError(message);
+      showToast(message);
     }
 
     e.target.value = "";
@@ -169,6 +180,9 @@ export function UploadsView() {
             immunization / shot records, proof of GA residency, and parent/guardian photo ID. Optional items can be
             added if they apply.
           </p>
+          <p className="hint">
+            Clear photos work best. If you upload PDF scans, keep them under {toMb(MAX_PDF_UPLOAD_BYTES)} MB in total.
+          </p>
         </div>
 
         <fieldset>
@@ -199,6 +213,16 @@ export function UploadsView() {
             {optionalList.map(renderSlot)}
           </div>
         </fieldset>
+
+        {pdfBytes > MAX_PDF_UPLOAD_BYTES ? (
+          <div className="send-status-banner" role="alert">
+            <strong>Your PDF files are too large to send</strong>
+            <p>
+              They total {toMb(pdfBytes)} MB and the limit is about {toMb(MAX_PDF_UPLOAD_BYTES)} MB. Replace the largest
+              ones with photos or smaller scans, or your packet may not reach the center.
+            </p>
+          </div>
+        ) : null}
 
         <div className="form-actions">
           <button type="button" className="btn btn-primary" data-i18n="finishPacket" onClick={handleNext}>

@@ -119,6 +119,55 @@ function buildSubjectFromEnrollment(enrollment = {}, type = "packet") {
   return `${prefix} — ${name}`;
 }
 
+const CENTER_INBOXES = {
+  savannah: "savannah@angellearningcenter.com",
+  dawsonville: "dawsonville@angellearningcenter.com",
+  smarr: "smarr@angellearningcenter.com",
+  valdosta: "valdosta@angellearningcenter.com",
+};
+
+/** Email the center that a parent's submission failed, with contact details to follow up. */
+async function sendFailureAlert(req, res, payload, apiKey) {
+  const clean = (value, max = 120) => String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+  const childName = clean(payload.childName);
+  if (!childName) return json(res, 400, { error: "childName is required" });
+
+  // Recipients come from the server list, never from an address in the request.
+  const inbox = Object.hasOwn(CENTER_INBOXES, payload.locationId) ? CENTER_INBOXES[payload.locationId] : undefined;
+  const { toAddress, ccAddresses } = resolveMailTargets(req, { localDev: payload.localDev }, { inbox });
+  const localDev = isLocalDevRequest(req, payload);
+  const form = payload.packetType === "waitlist" ? "a waitlist form" : "an enrollment packet";
+  const reason = clean(payload.reason, 400) || "Unknown error";
+  console.error("Parent submission failed:", { form, locationId: clean(payload.locationId, 40), reason });
+
+  const text = [
+    `A parent tried to send ${form} but it did not go through. You have NOT received their forms.`,
+    "",
+    `Child: ${childName}`,
+    `Parent: ${clean(payload.parentName) || "Not provided"}`,
+    `Phone: ${clean(payload.parentPhone, 40) || "Not provided"}`,
+    `Email: ${clean(payload.parentEmail) || "Not provided"}`,
+    `Problem: ${reason}`,
+    "",
+    "The parent was shown an error and may try again. If their forms do not arrive soon, please contact them.",
+  ].join("\n");
+
+  const mail = {
+    from: process.env.RESEND_FROM_EMAIL || DEFAULT_FROM,
+    to: [toAddress],
+    subject: `${localDev ? "[LOCAL DEV] " : ""}ACTION NEEDED: submission failed — ${childName}`,
+    text,
+  };
+  if (ccAddresses.length) mail.cc = ccAddresses;
+
+  const result = await new Resend(apiKey).emails.send(mail);
+  if (result.error) {
+    console.error("Failure alert could not be sent:", result.error);
+    return json(res, 502, { error: "Alert could not be sent" });
+  }
+  return json(res, 200, { ok: true });
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== "POST") {
@@ -160,6 +209,9 @@ export default async function handler(req, res) {
         payload = await readJsonBody(req);
       } catch {
         return json(res, 400, { error: "Invalid JSON body" });
+      }
+      if (payload.type === "failure-alert") {
+        return await sendFailureAlert(req, res, payload, apiKey);
       }
       meta = payload;
       type = payload.type || "packet";

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { downloadPdfBundle, downloadWaitlistPdf } from "../pdf/pdfGenerator";
+import SendFailedBanner from "../components/SendFailedBanner";
+import { downloadPdfBundle, downloadWaitlistPdf, getSubmissionStorageKey } from "../pdf/pdfGenerator";
 import { useEnrollment } from "../context/EnrollmentContext";
 import { useSubmitEnrollmentEmail } from "../hooks/useSubmitEnrollmentEmail";
 import { getNotificationEmail } from "../utils/submitEnrollmentEmail";
@@ -15,7 +16,7 @@ export function WaitlistDoneView() {
   // Decided once per visit. After a successful send the form is cleared but the URL stays on
   // #waitlist-done, so a reload / back navigation must not auto-email a blank packet.
   const [hasSubmission] = useState(() => hasWaitlistSubmission(state));
-  const { status: emailStatus, error: emailError, sentTo } = useSubmitEnrollmentEmail({
+  const { status: emailStatus, error: emailError, sentTo, submit } = useSubmitEnrollmentEmail({
     type: "waitlist",
     state,
     location: activeLocation,
@@ -35,6 +36,8 @@ export function WaitlistDoneView() {
     clearedRef.current = true;
     packetSnapshotRef.current = { data: state.data, location: activeLocation };
     setReceiptName(name);
+    // Cleared form cannot resend on reload; drop the marker so a corrected form for the same child sends.
+    sessionStorage.removeItem(getSubmissionStorageKey(state, "waitlist"));
     clearPacket();
   }, [emailStatus, state, activeLocation, clearPacket]);
 
@@ -70,41 +73,49 @@ export function WaitlistDoneView() {
 
   if (!hasSubmission) return null;
 
+  const submitted = Boolean(receiptName) || emailStatus === "sent" || emailStatus === "skipped";
+  const sendFailed = !submitted && emailStatus === "error";
+
   return (
     <section id="view-waitlist-done" className="view is-active">
       <div className="done-panel">
-        <div className="success-banner">
-          <div>
-            <strong>Waitlist agreement ready</strong>
-            <span>
-              Your waitlist enrollment form is complete. Download and print the agreement below, or email it to the
-              center.
-            </span>
+        {sendFailed ? (
+          <SendFailedBanner error={emailError} onRetry={submit} />
+        ) : (
+          <div className="success-banner" role="status" aria-live="polite">
+            <div>
+              <strong>{submitted ? "Waitlist form submitted" : "Sending your waitlist form…"}</strong>
+              <span>
+                {submitted
+                  ? "The center has been emailed your waitlist agreement and enrollment details."
+                  : "Keep this page open until you see that it was submitted."}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         <p className="eyebrow">Waitlist · next steps</p>
         <h2>Secure your future seat</h2>
         <p className="section-lead">
-          {emailStatus === "sending"
-            ? `Sending your waitlist agreement and enrollment details for ${childName}…`
-            : emailStatus === "error"
-              ? `Your waitlist forms for ${childName} are complete. Download the PDF below. We could not email the center automatically.`
-              : `Your waitlist agreement and enrollment details for ${childName} have been emailed to Angel Learning Center. You can also download a copy below.`}
+          {sendFailed
+            ? `The waitlist forms for ${childName} are filled out but have not reached the center.`
+            : submitted
+              ? `Your waitlist agreement and enrollment details for ${childName} have been emailed to Angel Learning Center. You can also download a copy below.`
+              : `Sending your waitlist agreement and enrollment details for ${childName}…`}
         </p>
 
-        {emailStatus === "error" && emailError ? <p className="hint" role="alert">{emailError}</p> : null}
-
-        <div className="mail-summary" id="waitlistMailSummary">
-          <div className="mail-row">
-            <small>SENT TO CENTER</small>
-            <strong>{inbox}</strong>
+        {submitted ? (
+          <div className="mail-summary" id="waitlistMailSummary">
+            <div className="mail-row">
+              <small>SENT TO CENTER</small>
+              <strong>{inbox}</strong>
+            </div>
+            <div className="mail-row">
+              <small>SUBJECT</small>
+              <strong>Waitlist Agreement for {childName}</strong>
+            </div>
           </div>
-          <div className="mail-row">
-            <small>SUBJECT</small>
-            <strong>Waitlist Agreement for {childName}</strong>
-          </div>
-        </div>
+        ) : null}
 
         <div className="pdf-actions hero-cta" style={{ marginBottom: "1.25rem" }}>
           <button type="button" className="btn btn-primary" onClick={() => handleDownload("waitlist")}>

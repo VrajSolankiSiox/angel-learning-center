@@ -1409,6 +1409,44 @@ input.signature {
   font-size: 1.05rem;
 }
 
+.send-status-banner {
+  margin-bottom: 1.25rem;
+  padding: 1.1rem 1.2rem;
+  border: 2px solid var(--orange);
+  border-radius: 16px;
+  background: rgba(239, 143, 32, 0.12);
+  color: var(--navy);
+}
+
+.send-status-banner--error {
+  border-color: #b42318;
+  background: #fef3f2;
+}
+
+.send-status-banner strong {
+  display: block;
+  font-size: 1.15rem;
+}
+
+.send-status-banner--error strong {
+  color: #b42318;
+}
+
+.send-status-banner p {
+  margin: 0.4rem 0 0;
+}
+
+.send-status-banner .send-status-reason {
+  font-weight: 700;
+}
+
+.send-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.9rem 0 0.6rem;
+}
+
 .done-ready-card {
   margin: 0 0 1.75rem;
   padding: 1.35rem 1.4rem 1.45rem;
