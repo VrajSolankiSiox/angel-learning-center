@@ -1,6 +1,7 @@
 import React from "react";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
+import UnsentNotice from "./components/UnsentNotice";
 import Toast from "./components/Toast";
 import ConfirmModal from "./components/ConfirmModal";
 
@@ -81,7 +82,10 @@ export function App() {
     <>
       <div id="appShell" className="app-shell">
         <Header />
-        <main>{renderActiveView()}</main>
+        <main>
+          <UnsentNotice />
+          {renderActiveView()}
+        </main>
         <Footer />
       </div>
       <Toast />

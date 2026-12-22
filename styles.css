@@ -1418,6 +1418,10 @@ input.signature {
   color: var(--navy);
 }
 
+.unsent-notice {
+  margin-top: 1rem;
+}
+
 .send-status-banner--error {
   border-color: #b42318;
   background: #fef3f2;

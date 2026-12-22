@@ -1,3 +1,5 @@
+import { shrinkImageBlob } from "./shrinkImage";
+
 const IES_UPLOAD_ID = "completed_ies";
 
 /**
@@ -12,6 +14,18 @@ export function fixedUploadBytes(files = {}) {
     .flat()
     .filter((file) => file && !String(file.type || "").startsWith("image/"))
     .reduce((sum, file) => sum + (file.size || 0), 0);
+}
+
+/** Browser storage holds about 5 MB in total, so full-size phone photos do not fit. */
+const MAX_STORED_IMAGE_BYTES = 350 * 1024;
+
+async function shrinkForStorage(file) {
+  try {
+    return await shrinkImageBlob(file, MAX_STORED_IMAGE_BYTES);
+  } catch (err) {
+    console.warn("Keeping original image, could not shrink:", err);
+    return file;
+  }
 }
 
 export function shouldRetainUploadData() {
@@ -41,7 +55,13 @@ export async function filesToUploadMeta(fileList, { uploadedBy = "parent", note 
       };
 
       if (retainData) {
-        meta.dataUrl = await readDataUrl(file);
+        const stored = await shrinkForStorage(file);
+        if (stored !== file) {
+          meta.name = `${file.name.replace(/\.[^.]+$/, "")}.jpg`;
+          meta.size = stored.size;
+          meta.type = stored.type;
+        }
+        meta.dataUrl = await readDataUrl(stored);
       }
 
       return meta;

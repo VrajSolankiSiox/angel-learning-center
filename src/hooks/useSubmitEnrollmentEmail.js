@@ -21,15 +21,11 @@ export function useSubmitEnrollmentEmail({ type, state, location, autoSend = fal
       const result = await submitEnrollmentEmail({ type, state, location });
       setSentTo(result.to || getNotificationEmail(location));
       setDocumentCount(result.documentCount || 0);
-      if (result.skipped) {
-        setStatus("skipped");
-      } else {
-        setStatus("sent");
-        if (import.meta.env.DEV && result.localDev === false) {
-          console.warn(
-            "Enrollment email was sent but the API did not mark localDev — check that npm run dev is running and RESEND_API_KEY is in .env"
-          );
-        }
+      setStatus("sent");
+      if (import.meta.env.DEV && result.localDev === false) {
+        console.warn(
+          "Enrollment email was sent but the API did not mark localDev — check that npm run dev is running and RESEND_API_KEY is in .env"
+        );
       }
     } catch (err) {
       console.error("Enrollment email submission failed:", err);
@@ -44,6 +40,17 @@ export function useSubmitEnrollmentEmail({ type, state, location, autoSend = fal
     autoStartedRef.current = true;
     submit();
   }, [autoSend, storageKey, locationKey, state, location, submit]);
+
+  // Leaving mid-send cancels the email, so ask the browser to confirm first.
+  useEffect(() => {
+    if (status !== "sending") return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [status]);
 
   return { status, error, sentTo, documentCount, submit };
 }

@@ -10,14 +10,18 @@ import {
   documentEmailLabel,
   formatUploadedDocumentsSection,
 } from "./enrollmentEmailSummary";
+import { lastSentAt, recordSent } from "./sentLog";
+import { shrinkImageBlob } from "./shrinkImage";
 
 const API_PATH = "/api/submit-enrollment";
 const ALERT_TIMEOUT_MS = 15000;
 const CC_EMAIL = "info@angellearningcenter.com";
 const CC_EMAILS = ["info@angellearningcenter.com", "ssurati@angellearningcenter.com"];
 export const LOCAL_DEV_NOTIFICATION_EMAIL = "dev4@sioxglobal.com";
-const SEND_PENDING = "__sending__";
-/** Coalesce parallel calls (e.g. React Strict Mode) before sessionStorage is set. */
+const SEND_TIMEOUT_MS = 120000;
+/** Waits before each automatic retry. */
+const RETRY_DELAYS_MS = [2000, 5000];
+/** Coalesce parallel calls (double click, React Strict Mode). Finished sends never block a new one. */
 const inFlightByStorageKey = new Map();
 
 export function isLocalEnrollmentDev() {
@@ -53,46 +57,6 @@ async function blobFromDataUrl(dataUrl) {
 function countStoredUploadFiles(data) {
   const files = data?.uploads?.files || {};
   return Object.values(files).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
-}
-
-async function shrinkImageBlob(blob, maxBytes) {
-  if (!blob || blob.size <= maxBytes || !String(blob.type || "").startsWith("image/")) return blob;
-  if (typeof document === "undefined") return blob;
-
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("Could not read image for email"));
-    el.src = dataUrl;
-  });
-
-  let quality = 0.72;
-  let scale = Math.min(1, 1600 / Math.max(img.width || 1, img.height || 1));
-  let next = blob;
-
-  for (let attempt = 0; attempt < 6 && next.size > maxBytes; attempt += 1) {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!jpeg) break;
-    next = jpeg;
-    quality -= 0.12;
-    scale *= 0.75;
-  }
-
-  return next.size < blob.size ? next : blob;
 }
 
 async function buildDocumentAttachments(data, byteBudget) {
@@ -152,6 +116,37 @@ async function buildPdfForEmail({ type, state, location, appendUploads = true })
   });
 }
 
+function newSubmissionId() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * POST the packet, retrying dropped connections and server errors. The submission id in the form lets
+ * Resend ignore a retry of an email it already accepted, so retries cannot create duplicates.
+ */
+async function postWithRetry(form) {
+  for (let attempt = 0; ; attempt += 1) {
+    let error;
+    let retryable = true;
+    try {
+      const response = await fetch(API_PATH, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (response.ok && result.ok) return result;
+      error = new Error(result.error || `Email submission failed (${response.status})`);
+      retryable = response.ok || response.status >= 500 || response.status === 408 || response.status === 429;
+    } catch (err) {
+      console.warn("Packet upload failed:", err);
+      error = new Error("The connection was lost while sending. Check your internet connection and try again.");
+    }
+    if (!retryable || attempt >= RETRY_DELAYS_MS.length) throw error;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+  }
+}
+
 /**
  * Tell the center a parent tried to submit and could not. Failures happen in the parent's browser,
  * so without this nothing shows up in Resend. Best effort: never blocks or replaces the real error.
@@ -192,23 +187,11 @@ async function reportFailedSubmission({ type, state, location, reason }) {
 export async function submitEnrollmentEmail({ type = "packet", state, location }) {
   const storageKey = getSubmissionStorageKey(state, type);
   const localDev = isLocalEnrollmentDev();
-  const existing = sessionStorage.getItem(storageKey);
-  if (existing === SEND_PENDING && inFlightByStorageKey.has(storageKey)) {
-    return inFlightByStorageKey.get(storageKey);
-  }
-  if (existing === SEND_PENDING && !inFlightByStorageKey.has(storageKey)) {
-    sessionStorage.removeItem(storageKey);
-  }
-  if (existing && existing !== SEND_PENDING) {
-    return { ok: true, skipped: true, to: getNotificationEmail(location) };
-  }
   if (inFlightByStorageKey.has(storageKey)) {
     return inFlightByStorageKey.get(storageKey);
   }
 
   const sendPromise = (async () => {
-    sessionStorage.setItem(storageKey, SEND_PENDING);
-
     try {
       const limit = maxEmailBytes();
       let pdfResult = await buildPdfForEmail({ type, state, location, appendUploads: type !== "waitlist" });
@@ -235,7 +218,8 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
       }
 
       const enrollment = pdfResult.data?.enrollment || {};
-      const subject = buildEnrollmentEmailSubject({ enrollment, type });
+      const resent = lastSentAt(state, type) ? " (sent again)" : "";
+      const subject = `${buildEnrollmentEmailSubject({ enrollment, type })}${resent}`;
       const message = [buildEnrollmentEmailBody({ location, type }), formatUploadedDocumentsSection(documents)]
         .filter(Boolean)
         .join("\n\n");
@@ -245,6 +229,7 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
         "meta",
         JSON.stringify({
           type,
+          submissionId: newSubmissionId(),
           location,
           subject,
           message,
@@ -264,17 +249,8 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
         form.append(`document_${index}`, doc.blob, doc.filename);
       });
 
-      const response = await fetch(API_PATH, {
-        method: "POST",
-        body: form,
-      });
-
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.error || `Email submission failed (${response.status})`);
-      }
-
-      sessionStorage.setItem(storageKey, new Date().toISOString());
+      const result = await postWithRetry(form);
+      recordSent(state, type);
       return {
         ok: true,
         to: result.to || getNotificationEmail(location),
@@ -284,7 +260,6 @@ export async function submitEnrollmentEmail({ type = "packet", state, location }
         documentCount: documents.length,
       };
     } catch (err) {
-      sessionStorage.removeItem(storageKey);
       reportFailedSubmission({ type, state, location, reason: err?.message || "Unknown error" });
       throw err;
     } finally {

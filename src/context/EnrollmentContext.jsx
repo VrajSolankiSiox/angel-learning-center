@@ -54,6 +54,7 @@ export function EnrollmentProvider({ children }) {
     if (h === "auth") h = "home";
     return h;
   });
+  const [uploadsNotSaved, setUploadsNotSaved] = useState(false);
   const [toast, setToast] = useState({ message: "", visible: false });
   const [confirmDialog, setConfirmDialog] = useState({ open: false });
   const incompleteStepRef = useRef(null);
@@ -64,8 +65,21 @@ export function EnrollmentProvider({ children }) {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      setUploadsNotSaved(false);
     } catch (e) {
       console.error("Failed to save state to localStorage:", e);
+      // Usually the documents are too big. Save everything else so a reload keeps the answers.
+      try {
+        const withoutFiles = {
+          ...state,
+          data: { ...state.data, uploads: { ...(state.data?.uploads || {}), files: {} } },
+          completed: { ...state.completed, uploads: false },
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutFiles));
+      } catch (err) {
+        console.error("Failed to save answers without documents:", err);
+      }
+      setUploadsNotSaved(true);
     }
   }, [state]);
 
@@ -672,6 +686,8 @@ export function EnrollmentProvider({ children }) {
     needsLittleAngels,
     activeForms,
     completedCount,
+    nextStepId: incompleteStepRef.current?.id || null,
+    uploadsNotSaved,
     formTitle,
     formBlurb,
     applyCarryForward,

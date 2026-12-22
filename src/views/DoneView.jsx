@@ -1,25 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import FormList from "../components/FormList";
 import SendFailedBanner from "../components/SendFailedBanner";
 import EnrollmentSubmissionDisclaimer from "../components/EnrollmentSubmissionDisclaimer";
-import { downloadPdfBundle, getSubmissionStorageKey } from "../pdf/pdfGenerator";
+import { downloadPdfBundle } from "../pdf/pdfGenerator";
 import { useEnrollment } from "../context/EnrollmentContext";
 import { useSubmitEnrollmentEmail } from "../hooks/useSubmitEnrollmentEmail";
 import { getNotificationEmail } from "../utils/submitEnrollmentEmail";
+import { lastSentAt } from "../utils/sentLog";
 import { fireConfettiCelebration } from "../utils/confettiCelebration";
-
-
-function packetEmailAlreadySent(state) {
-  if (!state) return false;
-  const key = getSubmissionStorageKey(state, "packet");
-  const value = sessionStorage.getItem(key);
-  return Boolean(value && value !== "__sending__");
-}
 
 export function DoneView() {
   const { state, activeLocation, showToast, t, navigateTo, clearPacket } = useEnrollment();
-  const alreadySent = useMemo(() => packetEmailAlreadySent(state), [state]);
+  const [previouslySentAt, setPreviouslySentAt] = useState(() => lastSentAt(state, "packet"));
   const [userConfirmed, setUserConfirmed] = useState(false);
   const [sendModalOpen, setSendModalOpen] = useState(false);
   const [formCleared, setFormCleared] = useState(false);
@@ -36,11 +29,13 @@ export function DoneView() {
     autoSend: false,
   });
 
-  const showCompleteUi =
-    formCleared || alreadySent || userConfirmed || emailStatus === "sent" || emailStatus === "skipped";
+  const emailDelivered = emailStatus === "sent";
+  const showCompleteUi = formCleared || userConfirmed || emailDelivered;
 
-  const emailDelivered =
-    alreadySent || emailStatus === "sent" || emailStatus === "skipped";
+  const openSendModal = () => {
+    setPreviouslySentAt(lastSentAt(state, "packet"));
+    setSendModalOpen(true);
+  };
 
   const handleSendFromModal = () => {
     setSendModalOpen(false);
@@ -49,8 +44,6 @@ export function DoneView() {
   };
 
   const handleSendAgain = () => {
-    const key = getSubmissionStorageKey(state, "packet");
-    sessionStorage.removeItem(key);
     confettiFiredRef.current = false;
     setUserConfirmed(true);
     submit();
@@ -59,7 +52,7 @@ export function DoneView() {
   useEffect(() => {
     if (confettiFiredRef.current) return;
     if (!userConfirmed) return;
-    if (emailStatus !== "sent" && emailStatus !== "skipped") return;
+    if (emailStatus !== "sent") return;
     confettiFiredRef.current = true;
     const timer = window.setTimeout(() => fireConfettiCelebration(), 0);
     return () => window.clearTimeout(timer);
@@ -67,9 +60,7 @@ export function DoneView() {
 
   useEffect(() => {
     if (clearedRef.current) return;
-    const justSent = emailStatus === "sent";
-    const previouslySent = alreadySent && emailStatus !== "sending" && emailStatus !== "error";
-    if (!justSent && !previouslySent) return;
+    if (emailStatus !== "sent") return;
 
     const enNow = state.data?.enrollment || {};
     const name =
@@ -84,11 +75,8 @@ export function DoneView() {
       inbox: sentTo || getNotificationEmail(activeLocation),
     });
     setFormCleared(true);
-    // The form is cleared, so a reload cannot resend. Drop the marker so a corrected packet for the
-    // same child is really sent instead of being reported as already submitted.
-    sessionStorage.removeItem(getSubmissionStorageKey(state, "packet"));
     clearPacket();
-  }, [emailStatus, alreadySent, state, activeLocation, sentTo, clearPacket]);
+  }, [emailStatus, state, activeLocation, sentTo, clearPacket]);
 
   useEffect(() => {
     if (!sendModalOpen) return undefined;
@@ -207,8 +195,12 @@ export function DoneView() {
         {!showCompleteUi ? (
           <section className="done-ready-card" aria-labelledby="doneReadyTitle">
             <div className="send-status-banner send-status-banner--pending" role="status">
-              <strong>{t("notSubmittedTitle")}</strong>
-              <p>{t("notSubmittedText")}</p>
+              <strong>{previouslySentAt ? "You already sent a packet for this child" : t("notSubmittedTitle")}</strong>
+              <p>
+                {previouslySentAt
+                  ? `It was sent on ${previouslySentAt}. If you changed anything since then, send it again below.`
+                  : t("notSubmittedText")}
+              </p>
             </div>
             <h2 id="doneReadyTitle" data-i18n="doneTitle">
               {t("doneTitle")}
@@ -222,9 +214,9 @@ export function DoneView() {
                 type="button"
                 className="btn btn-confirm-send"
                 id="openEnrollmentSendModal"
-                onClick={() => setSendModalOpen(true)}
+                onClick={openSendModal}
               >
-                Confirm and send to center
+                {previouslySentAt ? "Send again to center" : "Confirm and send to center"}
               </button>
             </div>
           </section>
@@ -344,9 +336,13 @@ export function DoneView() {
               >
                 <p className="done-confirm-kicker">Before you send</p>
                 <h2 id="enrollmentSendModalTitle" className="modal-title">
-                  A Quick Note on Your Enrollment!
+                  {previouslySentAt ? "You already sent this packet. Send it again?" : "A Quick Note on Your Enrollment!"}
                 </h2>
-                <p className="modal-message modal-message--lead">We&apos;re Excited to Welcome You!</p>
+                <p className="modal-message modal-message--lead">
+                  {previouslySentAt
+                    ? `A packet for this child was sent on ${previouslySentAt}. The center will receive another copy.`
+                    : "We're Excited to Welcome You!"}
+                </p>
                 <div id="enrollmentSendModalMessage" className="modal-disclaimer-scroll">
                   <EnrollmentSubmissionDisclaimer showTitle className="enrollment-submission-disclaimer--modal" />
                 </div>
@@ -365,7 +361,7 @@ export function DoneView() {
                     id="confirmEnrollmentSubmit"
                     onClick={handleSendFromModal}
                   >
-                    Confirm and send
+                    {previouslySentAt ? "Yes, send again" : "Confirm and send"}
                   </button>
                 </div>
               </div>

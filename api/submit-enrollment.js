@@ -297,7 +297,8 @@ export default async function handler(req, res) {
     if (ccAddresses.length) {
       mail.cc = ccAddresses;
     }
-    const result = await resend.emails.send(mail);
+    const submissionId = String(meta.submissionId || "").replace(/[^\w-]/g, "").slice(0, 100);
+    const result = await resend.emails.send(mail, submissionId ? { idempotencyKey: `packet-${submissionId}` } : {});
 
     if (result.error) {
       console.error("Resend error:", result.error);

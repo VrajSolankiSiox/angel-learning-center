@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import SendFailedBanner from "../components/SendFailedBanner";
-import { downloadPdfBundle, downloadWaitlistPdf, getSubmissionStorageKey } from "../pdf/pdfGenerator";
+import { downloadPdfBundle, downloadWaitlistPdf } from "../pdf/pdfGenerator";
 import { useEnrollment } from "../context/EnrollmentContext";
 import { useSubmitEnrollmentEmail } from "../hooks/useSubmitEnrollmentEmail";
+import { lastSentAt } from "../utils/sentLog";
 import { getNotificationEmail } from "../utils/submitEnrollmentEmail";
 
 function hasWaitlistSubmission(state) {
@@ -16,11 +17,13 @@ export function WaitlistDoneView() {
   // Decided once per visit. After a successful send the form is cleared but the URL stays on
   // #waitlist-done, so a reload / back navigation must not auto-email a blank packet.
   const [hasSubmission] = useState(() => hasWaitlistSubmission(state));
+  // A repeat send needs the parent's OK; a first send starts by itself.
+  const [previouslySentAt] = useState(() => lastSentAt(state, "waitlist"));
   const { status: emailStatus, error: emailError, sentTo, submit } = useSubmitEnrollmentEmail({
     type: "waitlist",
     state,
     location: activeLocation,
-    autoSend: hasSubmission,
+    autoSend: hasSubmission && !previouslySentAt,
   });
   const [receiptName, setReceiptName] = useState("");
   const clearedRef = useRef(false);
@@ -36,8 +39,6 @@ export function WaitlistDoneView() {
     clearedRef.current = true;
     packetSnapshotRef.current = { data: state.data, location: activeLocation };
     setReceiptName(name);
-    // Cleared form cannot resend on reload; drop the marker so a corrected form for the same child sends.
-    sessionStorage.removeItem(getSubmissionStorageKey(state, "waitlist"));
     clearPacket();
   }, [emailStatus, state, activeLocation, clearPacket]);
 
@@ -73,7 +74,8 @@ export function WaitlistDoneView() {
 
   if (!hasSubmission) return null;
 
-  const submitted = Boolean(receiptName) || emailStatus === "sent" || emailStatus === "skipped";
+  const submitted = Boolean(receiptName) || emailStatus === "sent";
+  const askToResend = !submitted && Boolean(previouslySentAt) && emailStatus === "idle";
   const sendFailed = !submitted && emailStatus === "error";
 
   return (
@@ -81,6 +83,22 @@ export function WaitlistDoneView() {
       <div className="done-panel">
         {sendFailed ? (
           <SendFailedBanner error={emailError} onRetry={submit} />
+        ) : askToResend ? (
+          <div className="send-status-banner" role="alert">
+            <strong>You already sent this waitlist form. Send it again?</strong>
+            <p>
+              It was sent on {previouslySentAt}. Any changes you made since then have not been sent. The center will
+              receive another copy.
+            </p>
+            <div className="send-status-actions">
+              <button type="button" className="btn btn-primary" onClick={submit}>
+                Yes, send again
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => navigateTo("home")}>
+                No, go back
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="success-banner" role="status" aria-live="polite">
             <div>
@@ -99,7 +117,9 @@ export function WaitlistDoneView() {
         <p className="section-lead">
           {sendFailed
             ? `The waitlist forms for ${childName} are filled out but have not reached the center.`
-            : submitted
+            : askToResend
+              ? `Choose whether to send the waitlist forms for ${childName} again.`
+              : submitted
               ? `Your waitlist agreement and enrollment details for ${childName} have been emailed to Angel Learning Center. You can also download a copy below.`
               : `Sending your waitlist agreement and enrollment details for ${childName}…`}
         </p>
